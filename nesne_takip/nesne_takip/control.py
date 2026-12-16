@@ -77,7 +77,7 @@ class ControllerNode(Node):
         else:
             self.detection_counter = 0 
             
-        # 2 kere üst üste görse yeter (Hızlı tepki versin)
+        # Yanlış tespiti elemek için üst üste 3 kare görülmeli
         if self.detection_counter > 2:
             self.target_visible = True
         else:
