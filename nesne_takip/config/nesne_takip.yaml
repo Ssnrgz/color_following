@@ -1,0 +1,27 @@
+# HSV ranges (OpenCV: H 0..179, S/V 0..255) for the three boxes in worlds/gorev1.world.
+#   blue : h 100..130   green: h 40..80   red: h 0..10 (or 170..179)
+# Tune live with:  ros2 launch nesne_takip nesne_takip.launch.py tuning_gui:=true
+vision_node:
+  ros__parameters:
+    h_min: 100
+    s_min: 60
+    v_min: 70
+    h_max: 130
+    s_max: 255
+    v_max: 255
+    scale: 0.3
+    min_area: 200.0
+
+controller_node:
+  ros__parameters:
+    kp: 1.0
+    linear_speed: 0.2
+    stop_distance: 0.75
+    deadband: 0.05
+    search_angular_speed: 0.15
+    max_angular: 1.0
+    confirm_frames: 3
+    vision_timeout: 1.0
+    scan_timeout: 0.5
+    front_half_angle_deg: 10.0
+    rate_hz: 10.0
