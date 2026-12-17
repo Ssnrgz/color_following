@@ -1,110 +1,91 @@
+"""vision_node: publishes the colour target's horizontal error on /vision/target_info."""
+
+from dataclasses import replace
+
+import cv2
+from cv_bridge import CvBridge, CvBridgeError
+from geometry_msgs.msg import Point
+from nesne_takip.ros_params import declare_dataclass
+from nesne_takip.vision import ColorParams, find_target, mask_of, validate
 import rclpy
 from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Image
-from geometry_msgs.msg import Point
-from cv_bridge import CvBridge
-import cv2
-import numpy as np
 
-def nothing(x):
-    pass
-#Görüntüyü küçültme
-def goruntu_kucult(img, yuzde=0.3):
+HSV_FIELDS = (('h_min', 179), ('s_min', 255), ('v_min', 255),
+              ('h_max', 179), ('s_max', 255), ('v_max', 255))
 
-    width = int(img.shape[1] * yuzde)
-    height = int(img.shape[0] * yuzde)
-    boyut = (width, height)
-    return cv2.resize(img, boyut, interpolation=cv2.INTER_AREA)
 
 class VisionNode(Node):
+    """
+    Camera image -> /vision/target_info (geometry_msgs/Point).
+
+    x: normalised horizontal error in [-1, 1] (positive = target right of centre),
+    y: blob area (px^2, downscaled image), z: 1.0 if a target is visible else 0.0.
+    """
+
     def __init__(self):
         super().__init__('vision_node')
-        
-        self.subscription = self.create_subscription(
-            Image,
-            '/camera/image_raw', 
-            self.image_callback,
-            10)
-        
-        self.publisher_ = self.create_publisher(Point, '/vision/target_info', 10)
-        
+        self.params = declare_dataclass(self, ColorParams)
+        validate(self.params)
+        self.tuning_gui = self.declare_parameter('tuning_gui', False).value
         self.bridge = CvBridge()
-        
-        cv2.namedWindow("Trackbar")
-        cv2.resizeWindow("Trackbar", 400, 300) #Sabit Trackbar penceresi
-        
-        cv2.createTrackbar("Min H", "Trackbar", 0, 179, nothing)
-        cv2.createTrackbar("Min S", "Trackbar", 0, 255, nothing)
-        cv2.createTrackbar("Min V", "Trackbar", 0, 255, nothing)
+        self.target_pub = self.create_publisher(Point, '/vision/target_info', 10)
+        self.debug_pub = self.create_publisher(Image, '~/debug_image', 1)
+        self.create_subscription(
+            Image, '/camera/image_raw', self.on_image, qos_profile_sensor_data)
+        if self.tuning_gui:
+            self.open_trackbars()
+        self.get_logger().info('vision_node ready')
 
-        cv2.createTrackbar("Max H", "Trackbar", 179, 179, nothing) 
-        cv2.createTrackbar("Max S", "Trackbar", 255, 255, nothing)
-        cv2.createTrackbar("Max V", "Trackbar", 255, 255, nothing)
-        
-        self.get_logger().info("Vision Node (Dikdortgen Takibi - Waffle) Baslatildi.")
+    def open_trackbars(self) -> None:
+        """Desktop-only HSV tuning window, seeded from the current parameters."""
+        cv2.namedWindow('HSV')
+        for name, maximum in HSV_FIELDS:
+            cv2.createTrackbar(name, 'HSV', getattr(self.params, name), maximum, lambda _: None)
 
-    def image_callback(self, msg):
+    def read_trackbars(self) -> None:
+        values = {name: cv2.getTrackbarPos(name, 'HSV') for name, _ in HSV_FIELDS}
+        candidate = replace(self.params, **values)
         try:
-            cv_image = self.bridge.imgmsg_to_cv2(msg, "bgr8")
-        except Exception as e:
-            self.get_logger().error(f"Görüntü dönüşüm hatası: {e}")
+            validate(candidate)
+        except ValueError:
+            return  # e.g. min dragged above max: keep the last valid range
+        if candidate != self.params:
+            self.params = candidate
+            self.get_logger().info(
+                'HSV ' + ' '.join(f'{k}={v}' for k, v in values.items()),
+                throttle_duration_sec=1.0)
+
+    def on_image(self, msg: Image) -> None:
+        try:
+            bgr = self.bridge.imgmsg_to_cv2(msg, 'bgr8')
+        except CvBridgeError as err:
+            self.get_logger().warn(f'cannot convert image: {err}', throttle_duration_sec=5.0)
             return
+        if self.tuning_gui:
+            self.read_trackbars()
 
-        cv_image = goruntu_kucult(cv_image, yuzde=0.3)
+        target = find_target(bgr, self.params)
+        out = Point()
+        if target:
+            out.x, out.y, out.z = target.error_x, target.area, 1.0
+        self.target_pub.publish(out)
 
-        hsv = cv2.cvtColor(cv_image, cv2.COLOR_BGR2HSV)
-        
-        alt_h = cv2.getTrackbarPos("Min H", "Trackbar")
-        alt_s = cv2.getTrackbarPos("Min S", "Trackbar")
-        alt_v = cv2.getTrackbarPos("Min V", "Trackbar")
-        
-        ust_h = cv2.getTrackbarPos("Max H", "Trackbar")
-        ust_s = cv2.getTrackbarPos("Max S", "Trackbar")
-        ust_v = cv2.getTrackbarPos("Max V", "Trackbar")
-        
-        az = np.array([alt_h, alt_s, alt_v])
-        cok = np.array([ust_h, ust_s, ust_v])
-        
-        mask = cv2.inRange(hsv, az, cok)
-        
-        kernel = np.ones((5, 5), np.uint8)
-        mask = cv2.erode(mask, kernel, iterations=1)
-        mask = cv2.dilate(mask, kernel, iterations=2)
+        if self.tuning_gui or self.debug_pub.get_subscription_count() > 0:
+            debug = bgr.copy()
+            if target:
+                x, y, w, h = target.box
+                cv2.rectangle(debug, (x, y), (x + w, y + h), (0, 255, 0), 2)
+            if self.debug_pub.get_subscription_count() > 0:
+                img = self.bridge.cv2_to_imgmsg(debug, 'bgr8')
+                img.header = msg.header
+                self.debug_pub.publish(img)
+            if self.tuning_gui:
+                cv2.imshow('mask', mask_of(bgr, self.params))
+                cv2.imshow('camera', cv2.resize(debug, None, fx=0.5, fy=0.5))
+                cv2.waitKey(1)
 
-        contours, _ = cv2.findContours(mask, cv2.RETR_TREE, cv2.CHAIN_APPROX_SIMPLE)
-        
-        target_msg = Point()
-        height, width, _ = cv_image.shape
-
-        if contours:
-            c = max(contours, key=cv2.contourArea)
-            area = cv2.contourArea(c)
-            
-            if area > 200:
-                x, y, w, h = cv2.boundingRect(c)
-                
-                cx = x + int(w / 2)
-                cy = y + int(h / 2)
-                
-                cv2.rectangle(cv_image, (x, y), (x + w, y + h), (100, 100, 100), 2)
-                cv2.circle(cv_image, (cx, cy), 5, (0, 0, 255), -1)
-                
-                cx_norm = (cx - (width / 2)) / (width / 2)
-
-                target_msg.x = float(cx_norm) 
-                target_msg.y = float(area)    
-                target_msg.z = 1.0            
-                
-            else:
-                target_msg.z = 0.0
-        else:
-            target_msg.z = 0.0
-
-        self.publisher_.publish(target_msg)
-        
-        cv2.imshow("Maske Ayari", mask)
-        cv2.imshow("Waffle Kamera", cv_image)
-        cv2.waitKey(1)
 
 def main(args=None):
     rclpy.init(args=args)
@@ -115,8 +96,10 @@ def main(args=None):
         pass
     finally:
         node.destroy_node()
-        rclpy.shutdown()
         cv2.destroyAllWindows()
+        if rclpy.ok():
+            rclpy.shutdown()
+
 
 if __name__ == '__main__':
     main()
