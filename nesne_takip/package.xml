@@ -5,7 +5,7 @@
   <version>1.0.0</version>
   <description>HSV colour-target tracking with LiDAR stop distance for TurtleBot3 (ROS 2).</description>
   <maintainer email="svvlnrgz@gmail.com">Ssnrgz</maintainer>
-  <license>MIT</license>
+  <license>Proprietary</license>
 
   <depend>rclpy</depend>
   <depend>sensor_msgs</depend>
