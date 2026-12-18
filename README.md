@@ -1,7 +1,6 @@
 # color_following — Renkli Hedef Takibi (ROS 2)
 
 [![CI](https://github.com/Ssnrgz/color_following/actions/workflows/ci.yml/badge.svg)](https://github.com/Ssnrgz/color_following/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 TurtleBot3 Waffle'ın HSV renk aralığına göre seçilen bir nesneyi kamerayla bulup ona yöneldiği ve LiDAR ile ölçtüğü mesafe `stop_distance` değerine (varsayılan 75 cm) düşünce durduğu ROS 2 Humble paketi (`nesne_takip`). Hedef görünmüyorsa robot olduğu yerde dönerek arar.
 
