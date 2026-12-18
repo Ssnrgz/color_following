@@ -21,7 +21,7 @@ setup(
     maintainer='Ssnrgz',
     maintainer_email='svvlnrgz@gmail.com',
     description='HSV colour-target tracking with LiDAR stop distance for TurtleBot3 (ROS 2).',
-    license='MIT',
+    license='Proprietary',
     tests_require=['pytest'],
     entry_points={
         'console_scripts': [
